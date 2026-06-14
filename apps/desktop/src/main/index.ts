@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { spawn, ChildProcess } from 'node:child_process'
 
@@ -38,9 +38,16 @@ ipcMain.handle('dialog:openDirectory', async () => {
   }
 })
 
+ipcMain.handle('shell:openFile', async (event, path) => {
+  await shell.openPath(path)
+})
+
+ipcMain.handle('shell:showInFolder', async (event, path) => {
+  shell.showItemInFolder(path)
+})
+
 function startBackend() {
   // In development, we assume the backend is started manually or via script
-  // In production, we would spawn the bundled JAR
   if (process.env.NODE_ENV === 'production') {
     const jarPath = join(process.resourcesPath, 'core-api.jar')
     backendProcess = spawn('java', ['-jar', jarPath])

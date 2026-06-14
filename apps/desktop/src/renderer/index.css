@@ -1,13 +1,49 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  font-family: 'IBM Plex Sans', sans-serif;
 }
 
 body {
   margin: 0;
+  padding: 0;
+  background-color: #000c18;
+  color: #dee3e4;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #00223a;
+  border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #1085bb;
+}
+
+/* No-drag utility for specific elements inside drag regions */
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Custom shadow for Abyss theme */
+.shadow-glow {
+  box-shadow: 0 0 15px rgba(16, 133, 187, 0.2);
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', monospace;
 }

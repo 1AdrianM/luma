@@ -26,23 +26,34 @@ public class ThumbnailService {
 
     public String generateThumbnail(Path originalPath) {
         String fileName = originalPath.getFileName().toString();
+        // Use a hash of the full path to avoid collisions
         String hash = Integer.toHexString(originalPath.toAbsolutePath().toString().hashCode());
-        Path thumbPath = cacheDir.resolve(hash + "_" + fileName);
+        String thumbName = hash + "_" + fileName + ".jpg";
+        Path thumbPath = cacheDir.resolve(thumbName);
 
         if (Files.exists(thumbPath)) {
             return thumbPath.toAbsolutePath().toString();
         }
 
         try {
+            log.debug("🔨 Generating thumbnail for: {}", fileName);
+            
+            // Ensure we can read the file
+            if (!Files.isReadable(originalPath)) {
+                log.warn("⚠️ File not readable: {}", originalPath);
+                return null;
+            }
+
             Thumbnails.of(originalPath.toFile())
                     .size(256, 256)
                     .outputFormat("jpg")
+                    .outputQuality(0.8) // Reduce size, increase speed
                     .toFile(thumbPath.toFile());
             
-            log.debug("Generated thumbnail for: {}", originalPath);
             return thumbPath.toAbsolutePath().toString();
-        } catch (IOException e) {
-            log.error("Failed to generate thumbnail for: {}", originalPath, e);
+        } catch (Exception e) {
+            log.error("❌ Thumbnailator failed for {}: {}", fileName, e.getMessage());
+            // If it fails, we try to create an empty file or mark it to avoid re-trying constantly
             return null;
         }
     }
