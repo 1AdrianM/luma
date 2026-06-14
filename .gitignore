@@ -1,0 +1,29 @@
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Build
+build/
+bin/
+out/
+target/
+dist/
+release/
+.gradle/
+node_modules/
+__pycache__/
+.venv/
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# App Specific
+*.log
+*.sqlite
+*.sqlite-journal
+.env
+.env.local

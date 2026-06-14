@@ -1,0 +1,3 @@
+rootProject.name = 'luma'
+
+include 'services:core-api'

@@ -1,0 +1,19 @@
+{
+  "name": "luma-monorepo",
+  "private": true,
+  "description": "Luma: Local-first AI-powered semantic search",
+  "workspaces": [
+    "apps/*",
+    "services/*",
+    "shared/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=apps/desktop",
+    "build": "npm run build --workspaces",
+    "services:up": "docker-compose up -d",
+    "services:down": "docker-compose down"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

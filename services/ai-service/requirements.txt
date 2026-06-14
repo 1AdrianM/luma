@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+python-multipart
+pydantic
+grpcio
+grpcio-tools
+transformers
+torch
+pillow

@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package luma.ai;
+
+option java_package = "com.luma.ai.grpc";
+option java_multiple_files = true;
+
+service AIService {
+  // Generates a semantic embedding for a text query
+  rpc GetTextEmbedding (TextRequest) returns (EmbeddingResponse);
+  
+  // Generates a semantic embedding for an image
+  rpc GetImageEmbedding (ImageRequest) returns (EmbeddingResponse);
+}
+
+message TextRequest {
+  string text = 1;
+}
+
+message ImageRequest {
+  bytes image_data = 1;
+  string filename = 2;
+}
+
+message EmbeddingResponse {
+  repeated float values = 1;
+  int32 dimensions = 2;
+}
