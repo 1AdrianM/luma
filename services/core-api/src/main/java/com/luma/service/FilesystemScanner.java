@@ -76,18 +76,26 @@ public class FilesystemScanner {
     public Metadata processFile(Path file, BasicFileAttributes attrs) {
         try {
             String absolutePath = file.toAbsolutePath().toString();
-            var existing = repository.findFirstByPath(absolutePath);
+            var existing = repository.findLatestByPath(absolutePath);
 
             // Check if we should re-process
             LocalDateTime lastModified = LocalDateTime.ofInstant(attrs.lastModifiedTime().toInstant(), ZoneId.systemDefault());
-            
+
             if (existing.isPresent() && !isModified(existing.get(), attrs, lastModified)) {
                 return existing.get();
             }
 
+            // If duplicates existed from earlier runs, delete the stale rows so the UNIQUE
+            // constraint surface is restored before re-inserting the canonical copy.
+            if (existing.isPresent()) {
+                repository.findByPathOrderByModifiedAtDesc(absolutePath).stream()
+                        .skip(1)
+                        .forEach(repository::delete);
+            }
+
             String thumbPath = thumbnailService.generateThumbnail(file);
             Metadata metadata = saveOrUpdateMetadata(file, attrs, thumbPath, existing.orElse(null));
-            
+
             if (metadata != null) {
                 processAI(file, metadata.getId());
             }

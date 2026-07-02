@@ -9,10 +9,14 @@ import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import static java.nio.file.StandardWatchEventKinds.*;
 
@@ -21,9 +25,13 @@ import static java.nio.file.StandardWatchEventKinds.*;
 @RequiredArgsConstructor
 public class FolderWatcherService {
 
+    private static final Duration DEBOUNCE = Duration.ofMillis(500);
+
     private final FilesystemScanner scanner;
     private final ExecutorService watcherExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ScheduledExecutorService debounceScheduler = Executors.newSingleThreadScheduledExecutor();
     private final Map<Path, WatchKey> watchedPaths = new ConcurrentHashMap<>();
+    private final Map<Path, ScheduledFuture<?>> pendingTasks = new ConcurrentHashMap<>();
     private WatchService watchService;
 
     @PostConstruct
@@ -60,13 +68,7 @@ public class FolderWatcherService {
                         Path child = dir.resolve(name);
 
                         if (Files.isRegularFile(child)) {
-                            log.info("🔔 Filesystem event [{}]: {}", kind, child);
-                            try {
-                                BasicFileAttributes attrs = Files.readAttributes(child, BasicFileAttributes.class);
-                                scanner.processFile(child, attrs);
-                            } catch (IOException e) {
-                                log.error("Failed to process watched file: {}", child, e);
-                            }
+                            scheduleDebounced(child);
                         }
                     }
 
@@ -85,11 +87,40 @@ public class FolderWatcherService {
         });
     }
 
+    /**
+     * Collapse rapid ENTRY_CREATE + ENTRY_MODIFY bursts into a single process invocation
+     * per path. Photos that finish writing in < 500ms would otherwise trigger two
+     * scanner passes and re-trigger the non-unique path lookup.
+     */
+    private void scheduleDebounced(Path child) {
+        ScheduledFuture<?> existing = pendingTasks.get(child);
+        if (existing != null) {
+            existing.cancel(false);
+        }
+        ScheduledFuture<?> future = debounceScheduler.schedule(() -> {
+            pendingTasks.remove(child);
+            processWatched(child);
+        }, DEBOUNCE.toMillis(), TimeUnit.MILLISECONDS);
+        pendingTasks.put(child, future);
+    }
+
+    private void processWatched(Path child) {
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(child, BasicFileAttributes.class);
+            scanner.processFile(child, attrs);
+            log.info("🔔 Indexed watched file: {}", child);
+        } catch (IOException e) {
+            log.error("Failed to process watched file: {}", child, e);
+        }
+    }
+
     @PreDestroy
     public void shutdown() throws IOException {
+        pendingTasks.values().forEach(f -> f.cancel(false));
         if (watchService != null) {
             watchService.close();
         }
         watcherExecutor.shutdown();
+        debounceScheduler.shutdown();
     }
 }
