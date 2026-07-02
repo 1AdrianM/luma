@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Search, Folder, Settings, Image as ImageIcon, Loader2, Play, Info, ExternalLink, X, Clock, Database, History, LayoutDashboard, ChevronRight, Trash2, ShieldAlert } from 'lucide-react'
+import { Search, Folder, Settings, Image as ImageIcon, Loader2, Play, Info, ExternalLink, X, Clock, Database, History, LayoutDashboard, ChevronRight, Trash2, ShieldAlert, Copy } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 declare global {
@@ -22,6 +22,8 @@ interface HistoryEntry {
 
 type ViewMode = 'dashboard' | 'library' | 'search' | 'duplicates';
 
+interface ContextMenuState { file: any; x: number; y: number; }
+
 export default function App() {
   const [health, setHealth] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -36,6 +38,7 @@ export default function App() {
   const [view, setView] = useState<ViewMode>('dashboard')
   const [sources, setSources] = useState<any[]>([])
   const [duplicateGroups, setDuplicateGroups] = useState<any[]>([])
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -64,10 +67,13 @@ export default function App() {
             searchInputRef.current?.focus()
         }
     }
+    const closeContextMenu = () => setContextMenu(null)
     window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('click', closeContextMenu)
     return () => {
         clearInterval(interval)
         window.removeEventListener('keydown', handleKeyDown)
+        window.removeEventListener('click', closeContextMenu)
     }
   }, [])
 
@@ -144,7 +150,7 @@ export default function App() {
         .catch(() => setSearching(false))
   }
 
-  const isHome = !selectedPath && stats.totalImages === 0 && view === 'dashboard';
+  const isHome = !selectedPath && stats.totalImages === 0 && history.length === 0 && view === 'dashboard';
 
   return (
     <div className="flex h-screen bg-[var(--bg0)] text-[var(--text1)] overflow-hidden font-sans">
@@ -215,7 +221,7 @@ export default function App() {
                                 <SectionTitle label="COMMAND HISTORY" />
                                 <div className="space-y-0.5 bg-[var(--bg2)] border border-[var(--border0)] rounded overflow-hidden">
                                     {history.length > 0 ? history.map((h, i) => (
-                                        <HistoryRow key={h.id} index={i+1} entry={h} onRerun={(q) => { setSearchQuery(q); handleSearch(undefined, q); }} />
+                                        <HistoryRow key={h.id} index={i+1} entry={h} onRerun={(q: string) => { setSearchQuery(q); handleSearch(undefined, q); }} />
                                     )) : <p className="text-[11px] font-mono text-[var(--text3)] italic p-4">Terminal history empty.</p>}
                                 </div>
                             </section>
@@ -291,7 +297,7 @@ export default function App() {
                         <SectionTitle label="GLOBAL ASSETS" />
                         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2.5 pb-20">
                             {discoveredFiles.map((file: any) => (
-                                <AssetCard key={file.id} file={file} isSelected={selectedFile?.id === file.id} onSelect={() => setSelectedFile(file)} />
+                                <AssetCard key={file.id} file={file} isSelected={selectedFile?.id === file.id} onSelect={() => setSelectedFile(file)} onOpen={() => window.electronAPI.openFile(file.path)} onContextMenu={(e) => { e.preventDefault(); setContextMenu({ file, x: e.clientX, y: e.clientY }); }} />
                             ))}
                         </div>
                     </section>
@@ -300,14 +306,25 @@ export default function App() {
                 <motion.div key="results" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-6">
                     <div className="flex items-center justify-between mb-8 px-2">
                         <div className="flex items-center gap-3">
-                            <h2 className="text-[10px] font-black text-[var(--text3)] uppercase tracking-[0.4em]">Retrieval Results</h2>
+                            <h2 className="text-[10px] font-black text-[var(--text3)] uppercase tracking-[0.4em]">{indexing ? 'Indexing Stream' : 'Retrieval Results'}</h2>
                             <span className="text-[10px] font-bold text-[var(--accent)] bg-[var(--accent)]/5 px-2 py-0.5 rounded border border-[var(--accent)]/10 font-mono">{discoveredFiles.length} ITEMS</span>
                         </div>
-                        {searching && <div className="text-[10px] font-bold text-blue-400 animate-pulse uppercase font-mono tracking-widest">Neural Inference Active</div>}
+                        {searching && !indexing && <div className="text-[10px] font-bold text-blue-400 animate-pulse uppercase font-mono tracking-widest">Neural Inference Active</div>}
+                        {indexing && (
+                            <div className="flex items-center gap-2 text-[10px] font-bold text-[var(--accent)] uppercase font-mono tracking-widest">
+                                <Loader2 size={12} className="animate-spin" />
+                                Indexing {discoveredFiles.length} assets
+                            </div>
+                        )}
                     </div>
+                    {indexing && (
+                        <div className="h-0.5 w-full bg-[var(--bg0)] rounded-full overflow-hidden mb-6">
+                            <motion.div initial={{ width: '0%' }} animate={{ width: `${Math.min(discoveredFiles.length, 100)}%` }} transition={{ duration: 0.4 }} className="h-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]" />
+                        </div>
+                    )}
                     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12 gap-2.5 pb-20">
                         {discoveredFiles.map((file: any) => (
-                            <AssetCard key={file.id} file={file} isSelected={selectedFile?.id === file.id} onSelect={() => setSelectedFile(file)} />
+                            <AssetCard key={file.id} file={file} isSelected={selectedFile?.id === file.id} onSelect={() => setSelectedFile(file)} onOpen={() => window.electronAPI.openFile(file.path)} onContextMenu={(e) => { e.preventDefault(); setContextMenu({ file, x: e.clientX, y: e.clientY }); }} />
                         ))}
                     </div>
                 </motion.div>
@@ -358,6 +375,18 @@ export default function App() {
                     <button onClick={() => window.electronAPI.showInFolder(selectedFile.path)} className="w-full py-1.5 bg-[var(--accent)] text-white text-[10px] font-bold rounded uppercase tracking-widest hover:brightness-110 active:scale-95 font-mono">Reveal in Finder</button>
                 </div>
             </motion.aside>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {contextMenu && (
+          <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} transition={{ duration: 0.1 }} style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()} className="fixed z-50 min-w-[160px] py-1 bg-[var(--bg1)] border border-[var(--border0)] rounded-md shadow-2xl origin-top-left">
+            <ContextItem label="Open Original" icon={<ExternalLink size={11} />} onClick={() => { window.electronAPI.openFile(contextMenu.file.path); setContextMenu(null); }} />
+            <ContextItem label="Reveal in Finder" icon={<Folder size={11} />} onClick={() => { window.electronAPI.showInFolder(contextMenu.file.path); setContextMenu(null); }} />
+            <ContextItem label="Copy Path" icon={<Copy size={11} />} onClick={() => { navigator.clipboard.writeText(contextMenu.file.path); setContextMenu(null); }} />
+            <div className="border-t border-[var(--border0)] my-1" />
+            <ContextItem label="Inspect" icon={<Info size={11} />} onClick={() => { setSelectedFile(contextMenu.file); setContextMenu(null); }} />
+          </motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -426,15 +455,19 @@ function TipBox({ cmd, desc }: any) {
     )
 }
 
-function AssetCard({ file, isSelected, onSelect }: { file: any, isSelected: boolean, onSelect: () => void }) {
+function AssetCard({ file, isSelected, onSelect, onContextMenu, onOpen }: { file: any, isSelected: boolean, onSelect: () => void, onContextMenu: (e: React.MouseEvent) => void, onOpen: () => void }) {
     const [imgError, setImgError] = useState(false);
     const confidence = file.confidence || 0.9;
+    const hasThumb = !!file.thumbnailPath && !imgError;
     return (
-        <motion.div layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onSelect} className={`aspect-square bg-[var(--bg1)] rounded-sm border flex flex-col items-center justify-center group relative overflow-hidden transition-all duration-300 cursor-pointer ${isSelected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/20' : 'border-[var(--border0)] hover:border-[var(--text3)]/50'} ${confidence < 0.65 ? 'opacity-30 grayscale' : 'opacity-100'}`}>
-            {file.thumbnailPath && !imgError ? (
+        <motion.div layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onSelect} onDoubleClick={onOpen} onContextMenu={onContextMenu} className={`aspect-square bg-[var(--bg1)] rounded-sm border flex flex-col items-center justify-center group relative overflow-hidden transition-all duration-300 cursor-pointer ${isSelected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/20' : 'border-[var(--border0)] hover:border-[var(--text3)]/50'} ${confidence < 0.65 ? 'opacity-30 grayscale' : 'opacity-100'}`}>
+            {hasThumb ? (
             <img src={`http://localhost:8080/api/media/thumbnail?path=${encodeURIComponent(file.thumbnailPath)}`} alt={file.filename} onError={() => setImgError(true)} className="w-full h-full object-cover grayscale-[0.05] group-hover:grayscale-0 transition-all duration-700" />
             ) : (
-            <div className="opacity-10 group-hover:opacity-20 transition-opacity"><ImageIcon size={24} className="text-white" strokeWidth={1} /></div>
+            <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[var(--bg0)] group-hover:bg-[var(--bg3)] transition-colors">
+                <ImageIcon size={20} className="text-[var(--text3)] opacity-50 group-hover:opacity-80" strokeWidth={1.25} />
+                <span className="text-[8px] font-mono text-[var(--text-dead)] group-hover:text-[var(--text3)] truncate w-[80%] text-center uppercase tracking-tight px-1">{file.filename || 'Asset'}</span>
+            </div>
             )}
             <div className={`absolute left-0 top-0 bottom-0 w-[2px] transition-all ${confidence >= 0.85 ? 'bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]' : 'bg-transparent'}`} />
         </motion.div>
@@ -456,6 +489,15 @@ function InspectorItem({ label, value, mono = false, bg = false }: any) {
             <h4 className="text-[9px] font-black text-[var(--text3)] uppercase tracking-[0.06em] font-mono">{label}</h4>
             <p className={`text-[11px] leading-relaxed ${mono ? 'font-mono text-[var(--text2)]' : 'font-semibold text-[var(--text1)]'} ${bg ? 'bg-[var(--bg0)] p-2 rounded border border-[var(--border0)]' : ''} break-all`}>{value}</p>
         </div>
+    )
+}
+
+function ContextItem({ label, icon, onClick }: { label: string, icon: any, onClick: () => void }) {
+    return (
+        <button onClick={onClick} className="w-full flex items-center gap-2.5 px-3 py-1.5 text-[11px] font-medium text-[var(--text1)] hover:bg-[var(--bg3)] hover:text-[var(--text0)] transition-colors">
+            <span className="text-[var(--text3)]">{icon}</span>
+            {label}
+        </button>
     )
 }
 
