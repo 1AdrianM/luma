@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Search, Folder, Settings, Image as ImageIcon, Loader2, Play, Info, ExternalLink, X, Clock, Database, History, LayoutDashboard } from 'lucide-react'
+import { Search, Folder, Settings, Image as ImageIcon, Loader2, Play, Info, ExternalLink, X, Clock, Database, History, LayoutDashboard, ChevronRight, Trash2, ShieldAlert } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 declare global {
@@ -13,6 +13,15 @@ declare global {
   }
 }
 
+interface HistoryEntry {
+    id: number;
+    query: string;
+    score: number;
+    time: string;
+}
+
+type ViewMode = 'dashboard' | 'library' | 'search' | 'duplicates';
+
 export default function App() {
   const [health, setHealth] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -22,30 +31,33 @@ export default function App() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedFile, setSelectedFile] = useState<any>(null)
-  const [searchHistory, setSearchHistory] = useState<string[]>([])
+  const [history, setHistory] = useState<HistoryEntry[]>([])
   const [stats, setStats] = useState({ totalImages: 0, totalFolders: 0, lastScan: 'Never' })
+  const [view, setView] = useState<ViewMode>('dashboard')
+  const [sources, setSources] = useState<any[]>([])
+  const [duplicateGroups, setDuplicateGroups] = useState<any[]>([])
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    const checkHealth = () => {
+    const fetchData = () => {
       fetch('http://localhost:8080/api/health')
         .then(res => res.json())
         .then(data => { setHealth(data); setLoading(false); })
         .catch(() => { setHealth({ status: 'DOWN' }); setLoading(false); })
-    }
-    
-    const fetchStats = () => {
-        fetch('http://localhost:8080/api/stats')
+      
+      fetch('http://localhost:8080/api/stats')
             .then(res => res.json())
             .then(data => setStats(data))
             .catch(() => {});
-    }
 
-    checkHealth()
-    fetchStats()
-    const interval = setInterval(() => { checkHealth(); fetchStats(); }, 5000)
+      fetch('http://localhost:8080/api/library/sources')
+            .then(res => res.json())
+            .then(data => setSources(data))
+            .catch(() => {});
+    }
+    fetchData()
+    const interval = setInterval(fetchData, 5000)
     
-    // Keyboard Shortcut Ctrl+K
     const handleKeyDown = (e: KeyboardEvent) => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
             e.preventDefault()
@@ -53,7 +65,6 @@ export default function App() {
         }
     }
     window.addEventListener('keydown', handleKeyDown)
-
     return () => {
         clearInterval(interval)
         window.removeEventListener('keydown', handleKeyDown)
@@ -71,21 +82,17 @@ export default function App() {
     if (e) e.preventDefault()
     const query = queryOverride || searchQuery
     if (!query.trim()) return
-
     setSearching(true)
+    setView('search')
     setDiscoveredFiles([])
     setSelectedFile(null)
-    
-    if (!searchHistory.includes(query)) {
-        setSearchHistory(prev => [query, ...prev].slice(0, 10))
-    }
-
     try {
       const response = await fetch(`http://localhost:8080/api/search?query=${encodeURIComponent(query)}`)
       const data = await response.json()
       setDiscoveredFiles(data)
-    } catch (error) {
-    } finally {
+      const avgScore = data.length > 0 ? data.reduce((acc: number, cur: any) => acc + (cur.confidence || 0.9), 0) / data.length : 0;
+      setHistory(prev => [{ id: Date.now(), query, score: avgScore, time: "Just now" }, ...prev.filter(h => h.query !== query)].slice(0, 10))
+    } catch (error) {} finally {
       setSearching(false)
     }
   }
@@ -93,6 +100,7 @@ export default function App() {
   const handleStartIndexing = async () => {
     if (!selectedPath) return
     setIndexing(true)
+    setView('search')
     setDiscoveredFiles([])
     try {
       const response = await fetch('http://localhost:8080/api/index/start', {
@@ -106,8 +114,7 @@ export default function App() {
       while (true) {
         const { value, done } = await reader.read()
         if (done) break
-        const chunk = decoder.decode(value, { stream: true })
-        const lines = chunk.split('\n')
+        const lines = decoder.decode(value, { stream: true }).split('\n')
         lines.forEach(line => {
           if (line.startsWith('data:')) {
             try {
@@ -122,254 +129,233 @@ export default function App() {
     }
   }
 
+  const loadLibrary = () => {
+      setView('library')
+      setDiscoveredFiles([])
+      fetch('http://localhost:8080/api/library/assets').then(res => res.json()).then(data => setDiscoveredFiles(data))
+  }
+
+  const findDuplicates = () => {
+      setView('duplicates')
+      setSearching(true)
+      fetch('http://localhost:8080/api/duplicates')
+        .then(res => res.json())
+        .then(data => { setDuplicateGroups(data); setSearching(false); })
+        .catch(() => setSearching(false))
+  }
+
+  const isHome = !selectedPath && stats.totalImages === 0 && view === 'dashboard';
+
   return (
-    <div className="flex h-screen bg-[#000c18] text-[#dee3e4] font-sans overflow-hidden select-none cursor-default">
-      
-      {/* 1. SIDEBAR */}
-      <aside className="w-56 border-r border-[#00223a] flex flex-col bg-[#000c18] z-30">
-        <div className="h-10 flex items-center px-4" style={{ WebkitAppRegion: 'drag' } as any}>
+    <div className="flex h-screen bg-[var(--bg0)] text-[var(--text1)] overflow-hidden font-sans">
+      <aside className="w-[180px] border-r border-[var(--border0)] flex flex-col bg-[var(--bg1)] z-30 flex-shrink-0">
+        <div className="h-11 flex items-center px-4 drag" style={{ WebkitAppRegion: 'drag' } as any}>
             <div className="flex items-center gap-2">
-                <div className="w-4 h-4 bg-[#1085bb] rounded-sm flex items-center justify-center text-white text-[8px] font-black">L</div>
-                <span className="text-[11px] font-black uppercase tracking-[0.2em] opacity-80">Luma</span>
+                <LumaIcon />
+                <span className="text-[12px] font-semibold tracking-[0.04em] text-[var(--text0)]">Luma</span>
             </div>
         </div>
-
-        <nav className="mt-4 px-2 space-y-0.5 flex-1">
-            <SidebarItem icon={<LayoutDashboard size={14} />} label="Dashboard" active={!selectedPath && discoveredFiles.length === 0} />
-            <SidebarItem icon={<ImageIcon size={14} />} label="Library" active={discoveredFiles.length > 0} />
-            <SidebarItem icon={<History size={14} />} label="History" />
-            
-            <div className="py-2 px-3 text-[9px] font-bold text-[#6688cc] uppercase tracking-widest mt-4">Sources</div>
-            <SidebarItem icon={<Folder size={14} />} label="Local Folders" onClick={handleSelectFolder} />
-            
-            <div className="mt-8 px-3 space-y-2">
-                <div className="text-[9px] font-bold text-[#6688cc] uppercase tracking-widest">Stats</div>
-                <div className="space-y-1">
-                    <StatItem label="Assets" value={stats.totalImages} />
-                    <StatItem label="Folders" value={stats.totalFolders} />
-                    <StatItem label="Last Scan" value={stats.lastScan} />
-                </div>
-            </div>
+        <nav className="mt-1 flex flex-col">
+            <SidebarItem icon={<LayoutDashboard size={14} />} label="Dashboard" active={view === 'dashboard'} onClick={() => setView('dashboard')} />
+            <SidebarItem icon={<ImageIcon size={14} />} label="Library" active={view === 'library'} onClick={loadLibrary} />
+            <SidebarItem icon={<ShieldAlert size={14} />} label="Duplicates" active={view === 'duplicates'} onClick={findDuplicates} />
+            <div className="py-2.5 px-4 text-[9px] font-medium text-[var(--text3)] uppercase tracking-[0.06em] mt-3 font-mono">Sources</div>
+            <SidebarItem icon={<Folder size={14} />} label="Folders" onClick={handleSelectFolder} />
         </nav>
-
-        {selectedPath && (
-            <div className="m-3 p-3 bg-[#001424] rounded-lg border border-[#00223a] space-y-3">
-                <div className="flex justify-between items-start text-[9px] font-black text-[#6688cc] uppercase">
-                    <span>Active Path</span>
-                    {indexing && <Loader2 size={10} className="animate-spin text-blue-400" />}
+        <div className="mt-auto p-4 border-t border-[var(--border0)] space-y-4">
+            <div className="space-y-1.5">
+                <div className="text-[9px] font-medium text-[var(--text3)] uppercase tracking-[0.06em] font-mono">Stats</div>
+                <div className="space-y-1">
+                    <StatRow label="Assets" value={stats.totalImages} />
+                    <StatRow label="Folders" value={stats.totalFolders} />
                 </div>
-                <p className="text-[10px] truncate opacity-50 font-mono italic">{selectedPath.split('/').pop()}</p>
-                <button 
-                    onClick={handleStartIndexing}
-                    disabled={indexing}
-                    className="w-full py-1.5 bg-[#1085bb]/10 hover:bg-[#1085bb]/20 border border-[#1085bb]/30 text-[#1085bb] text-[9px] font-black uppercase tracking-widest rounded transition-all"
-                >
-                    {indexing ? 'Syncing' : 'Refresh'}
-                </button>
             </div>
-        )}
-
-        <div className="p-3 border-t border-[#00223a] bg-[#001424]/30">
-            <div className="flex items-center gap-2 text-[8px] font-black uppercase text-[#6688cc]">
-                <div className={`w-1.5 h-1.5 rounded-full ${health?.status === 'UP' ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-red-500'}`} />
-                {health?.status === 'UP' ? 'Engine Ready' : 'Engine Offline'}
+            <div className="flex items-center gap-2 text-[9px] font-medium uppercase text-[var(--text3)] tracking-[0.06em] font-mono">
+                <div className={`w-1.5 h-1.5 rounded-full ${health?.status === 'UP' ? 'bg-[var(--accent)]' : 'bg-red-500'}`} />
+                {health?.status === 'UP' ? 'Engine Ready' : 'Offline'}
             </div>
         </div>
       </aside>
 
-      {/* 2. MAIN WORKSPACE */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#000c18] relative">
-        
-        {/* TOP TOOLBAR */}
-        <header className="h-12 border-b border-[#00223a] flex items-center px-6 gap-4 bg-[#000c18] z-20" style={{ WebkitAppRegion: 'drag' } as any}>
-            <form onSubmit={handleSearch} className="flex-1 max-w-xl no-drag" style={{ WebkitAppRegion: 'no-drag' } as any}>
-                <div className="relative group">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6688cc] opacity-40 group-focus-within:opacity-100 transition-opacity" size={12} />
-                    <input 
-                        ref={searchInputRef}
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search workspace by description..."
-                        className="w-full bg-[#001424] border border-[#00223a] rounded py-1.5 pl-10 pr-12 text-[11px] focus:outline-none focus:border-[#1085bb]/50 transition-all placeholder:text-[#6688cc]/30 select-text cursor-text shadow-inner"
-                    />
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none opacity-30">
-                        <span className="text-[8px] font-bold border border-[#6688cc] rounded px-1">CTRL</span>
-                        <span className="text-[8px] font-bold border border-[#6688cc] rounded px-1">K</span>
-                    </div>
+      <main className="flex-1 flex flex-col min-w-0 bg-[var(--bg2)] relative">
+        <header className="h-11 border-b border-[var(--border0)] flex items-center px-4 gap-3 bg-[var(--bg1)] z-20 drag" style={{ WebkitAppRegion: 'drag' } as any}>
+            <div className="flex-1 max-w-xl no-drag" style={{ WebkitAppRegion: 'no-drag' } as any}>
+                <div className={`flex items-center gap-2 h-7 bg-[var(--bg1)] border rounded px-2 transition-all ${searching ? 'border-[var(--accent)]' : 'border-[var(--border0)]'}`}>
+                    <Search className="text-[var(--text3)]" size={13} />
+                    <form onSubmit={handleSearch} className="flex-1">
+                        <input ref={searchInputRef} type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search workspace..." className="w-full bg-transparent border-none outline-none text-[11px] text-[var(--text0)] select-text cursor-text" />
+                    </form>
+                    {!searchQuery && <kbd className="font-mono text-[9px] text-[var(--text3)] bg-[var(--bg0)] border border-[var(--border0)] rounded px-1.5 py-0.5 opacity-50">⌘K</kbd>}
                 </div>
-            </form>
-            <div className="ml-auto no-drag" style={{ WebkitAppRegion: 'no-drag' } as any}>
-                <button className="p-1.5 hover:bg-[#00223a] rounded transition-colors text-[#6688cc]">
-                    <Settings size={14} />
-                </button>
+            </div>
+            <div className="ml-auto no-drag flex items-center gap-2 text-[10px] font-mono text-[var(--text3)] opacity-30 tracking-widest uppercase" style={{ WebkitAppRegion: 'no-drag' } as any}>
+                Abyss-Engine
+                <button className="p-1.5 hover:bg-[var(--bg3)] rounded ml-2 transition-colors"><Settings size={14} /></button>
             </div>
         </header>
 
-        {/* CONTENT VIEW */}
-        <section className="flex-1 overflow-y-auto custom-scrollbar bg-[#000c18]">
+        <section className="flex-1 overflow-y-auto custom-scrollbar bg-[var(--bg0)]">
           <AnimatePresence mode="wait">
-            {!selectedPath && discoveredFiles.length === 0 && !searching && stats.totalImages === 0 ? (
-                <motion.div 
-                    key="onboarding"
-                    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    className="h-full flex flex-col items-center justify-center p-12 space-y-12"
-                >
-                    <div className="text-center space-y-4">
-                        <h1 className="text-6xl font-black tracking-tighter text-white uppercase italic">
-                            Memory<br/>Retrieval
-                        </h1>
-                        <p className="text-[#6688cc] text-sm uppercase tracking-[0.3em] font-bold opacity-40">Luma Workspace v0.1</p>
+            {isHome ? (
+                <motion.div key="onboarding" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="h-full flex flex-col items-center justify-center p-12 space-y-12">
+                    <div className="text-center space-y-2">
+                        <h1 className="text-4xl font-black tracking-tighter text-[var(--text0)] uppercase italic font-sans">Memory Retrieval</h1>
+                        <p className="text-[var(--text3)] text-[10px] uppercase tracking-[0.4em] font-bold opacity-60 font-mono">Professional Neural Index v0.1</p>
                     </div>
-                    
-                    <div className="grid grid-cols-2 gap-4 w-full max-w-2xl">
-                        <OnboardingCard 
-                            step="01" title="Connect Library" desc="Map local directories to Luma's index." 
-                            onClick={handleSelectFolder} icon={<Database size={16} />}
-                        />
-                        <OnboardingCard step="02" title="Retrieve" desc="Search using natural language context." icon={<Search size={16} />} />
+                    <div className="grid grid-cols-2 gap-4 w-full max-w-xl">
+                        <OnboardingCard step="01" title="Connect Library" desc="Map local folders." onClick={handleSelectFolder} icon={<Database size={16} />} />
+                        <OnboardingCard step="02" title="Retrieve" desc="Search using AI context." icon={<Search size={16} />} />
                     </div>
                 </motion.div>
-            ) : !searching && discoveredFiles.length === 0 ? (
-                <motion.div 
-                    key="dashboard"
-                    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    className="p-10 space-y-12"
-                >
+            ) : view === 'dashboard' ? (
+                <motion.div key="dashboard" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-8 space-y-10 max-w-6xl">
+                    <div className="grid grid-cols-1 lg:grid-cols-[1fr_240px] gap-10">
+                        <div className="space-y-10">
+                            <section>
+                                <SectionTitle label="COMMAND HISTORY" />
+                                <div className="space-y-0.5 bg-[var(--bg2)] border border-[var(--border0)] rounded overflow-hidden">
+                                    {history.length > 0 ? history.map((h, i) => (
+                                        <HistoryRow key={h.id} index={i+1} entry={h} onRerun={(q) => { setSearchQuery(q); handleSearch(undefined, q); }} />
+                                    )) : <p className="text-[11px] font-mono text-[var(--text3)] italic p-4">Terminal history empty.</p>}
+                                </div>
+                            </section>
+                            <section>
+                                <SectionTitle label="LIBRARY ACTIVITY" />
+                                <div className="space-y-6 bg-[var(--bg2)] border border-[var(--border0)] rounded p-6">
+                                    <ActivityStat label="Indexed Assets" value={stats.totalImages} barPct={Math.min((stats.totalImages / 1000) * 100, 100)} />
+                                    <ActivityStat label="Connected Sources" value={stats.totalFolders} barPct={100} subtext="Neural Root Active" />
+                                </div>
+                            </section>
+                        </div>
+                        <div className="w-[240px] space-y-8">
+                            <SectionTitle label="QUERY SYNTAX" />
+                            <div className="space-y-4">
+                                <TipBox cmd="blue passport photo" desc="Object + Color + Context" />
+                                <TipBox cmd="sunset beach with friends" desc="Scene description works best" />
+                            </div>
+                        </div>
+                    </div>
+                </motion.div>
+            ) : view === 'duplicates' ? (
+                <motion.div key="duplicates" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-8 space-y-10 max-w-5xl">
+                    <div className="flex items-center justify-between border-b border-[var(--border0)] pb-6">
+                        <div>
+                            <h2 className="text-2xl font-black text-white tracking-tight uppercase font-mono">Deduplication Engine</h2>
+                            <p className="text-[10px] text-[var(--text3)] mt-1 uppercase tracking-[0.2em] font-black opacity-50 font-mono">Groups with &gt;98% neural similarity</p>
+                        </div>
+                        {searching && <Loader2 size={16} className="animate-spin text-[var(--accent)]" />}
+                    </div>
                     <div className="space-y-6">
-                        <h2 className="text-[10px] font-black text-[#6688cc] uppercase tracking-[0.3em]">Recent Searches</h2>
-                        <div className="flex flex-wrap gap-2">
-                            {searchHistory.length > 0 ? searchHistory.map(q => (
-                                <button 
-                                    key={q}
-                                    onClick={() => { setSearchQuery(q); handleSearch(undefined, q); }}
-                                    className="px-3 py-1.5 bg-[#001424] border border-[#00223a] rounded text-[10px] font-bold text-[#6688cc] hover:border-[#1085bb]/50 hover:text-[#dee3e4] transition-all"
-                                >
-                                    {q}
-                                </button>
-                            )) : <p className="text-xs text-[#6688cc]/30 italic">No search history yet.</p>}
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-8">
-                        <div className="space-y-6">
-                            <h2 className="text-[10px] font-black text-[#6688cc] uppercase tracking-[0.3em]">Library Activity</h2>
-                            <div className="p-6 bg-[#001424] border border-[#00223a] rounded-xl space-y-4">
-                                <div className="flex justify-between items-center">
-                                    <span className="text-xs text-[#6688cc]">Total Indexed Assets</span>
-                                    <span className="text-xl font-black text-white font-mono">{stats.totalImages}</span>
+                        {duplicateGroups.length > 0 ? duplicateGroups.map(group => (
+                            <div key={group.originalId} className="bg-[var(--bg1)] border border-[var(--border0)] rounded-lg p-4 space-y-4">
+                                <div className="flex justify-between items-center text-[10px] font-mono">
+                                    <span className="text-[var(--text3)] uppercase">Potential Duplicate Group</span>
+                                    <span className="text-[var(--accent)] font-bold">SIMILARITY: {Math.round(group.similarityScore * 100)}%</span>
                                 </div>
-                                <div className="h-[1px] bg-[#00223a] w-full" />
-                                <div className="flex justify-between items-center">
-                                    <span className="text-xs text-[#6688cc]">Connected Sources</span>
-                                    <span className="text-xl font-black text-white font-mono">{stats.totalFolders}</span>
+                                <div className="flex gap-4 overflow-x-auto pb-2">
+                                    {group.duplicates.map((file: any) => (
+                                        <div key={file.id} className="w-32 flex-shrink-0 space-y-2">
+                                            <div className="aspect-square bg-[var(--bg0)] rounded border border-[var(--border0)] overflow-hidden">
+                                                <img src={`http://localhost:8080/api/media/thumbnail?path=${encodeURIComponent(file.thumbnailPath)}`} className="w-full h-full object-cover" />
+                                            </div>
+                                            <p className="text-[9px] font-mono text-[var(--text3)] truncate">{file.filename}</p>
+                                            <button onClick={() => window.electronAPI.showInFolder(file.path)} className="w-full py-1 bg-[var(--bg2)] text-[8px] font-black uppercase text-[var(--accent)] border border-[var(--accent)]/20 rounded">Reveal</button>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
-                        </div>
-                        <div className="space-y-6">
-                            <h2 className="text-[10px] font-black text-[#6688cc] uppercase tracking-[0.3em]">Quick Tips</h2>
-                            <div className="space-y-2">
-                                {["Try 'blue passport photo'", "Use 'sunset at the beach'", "Search for 'screenshot with error'"].map(tip => (
-                                    <div key={tip} className="text-[10px] font-mono text-[#6688cc]/60 bg-[#001424]/50 p-2 rounded border border-[#00223a]/50 italic">
-                                        &gt; {tip}
+                        )) : !searching && <p className="text-[11px] text-[var(--text3)] font-mono italic">No duplicates detected in library.</p>}
+                    </div>
+                </motion.div>
+            ) : view === 'library' ? (
+                <motion.div key="library" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-8 space-y-12">
+                    <section>
+                        <SectionTitle label="CONNECTED SOURCES" />
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {sources.map(s => (
+                                <div key={s.path} className="p-5 bg-[var(--bg2)] border border-[var(--border0)] rounded-lg hover:border-[var(--accent)]/40 transition-all group">
+                                    <div className="flex justify-between items-start mb-4">
+                                        <div className="w-8 h-8 bg-[var(--accent)]/10 rounded flex items-center justify-center text-[var(--accent)]"><Folder size={16} /></div>
+                                        <span className="text-[10px] font-mono text-[var(--text3)] opacity-40 uppercase tracking-tighter">Local Source</span>
                                     </div>
-                                ))}
-                            </div>
+                                    <h3 className="text-[13px] font-bold text-[var(--text0)] mb-1 truncate">{s.name}</h3>
+                                    <div className="flex justify-between items-center pt-3 border-t border-[var(--border0)]/50">
+                                        <span className="text-[10px] font-black text-[var(--accent)] font-mono">{s.assetCount} ASSETS</span>
+                                        <button className="text-[9px] font-black uppercase tracking-widest text-[var(--text3)] group-hover:text-[var(--text1)] flex items-center gap-1 transition-colors">BROWSE <ChevronRight size={10} /></button>
+                                    </div>
+                                </div>
+                            ))}
                         </div>
-                    </div>
+                    </section>
+                    <section>
+                        <SectionTitle label="GLOBAL ASSETS" />
+                        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2.5 pb-20">
+                            {discoveredFiles.map((file: any) => (
+                                <AssetCard key={file.id} file={file} isSelected={selectedFile?.id === file.id} onSelect={() => setSelectedFile(file)} />
+                            ))}
+                        </div>
+                    </section>
                 </motion.div>
             ) : (
-                <motion.div 
-                    key="gallery"
-                    initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                    className="p-6"
-                >
+                <motion.div key="results" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-6">
                     <div className="flex items-center justify-between mb-8 px-2">
                         <div className="flex items-center gap-3">
-                            <h2 className="text-[10px] font-black text-[#6688cc] uppercase tracking-[0.4em]">Retrieval Results</h2>
-                            <span className="text-[9px] font-bold text-[#1085bb] bg-[#1085bb]/10 px-2 py-0.5 rounded border border-[#1085bb]/20 font-mono">
-                                {discoveredFiles.length} OBJECTS
-                            </span>
+                            <h2 className="text-[10px] font-black text-[var(--text3)] uppercase tracking-[0.4em]">Retrieval Results</h2>
+                            <span className="text-[10px] font-bold text-[var(--accent)] bg-[var(--accent)]/5 px-2 py-0.5 rounded border border-[var(--accent)]/10 font-mono">{discoveredFiles.length} ITEMS</span>
                         </div>
-                        {searching && <div className="flex items-center gap-2 text-[10px] font-bold text-blue-400 animate-pulse uppercase">Neural Inference Active</div>}
+                        {searching && <div className="text-[10px] font-bold text-blue-400 animate-pulse uppercase font-mono tracking-widest">Neural Inference Active</div>}
                     </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12 gap-3 pb-20">
-                        <AnimatePresence>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12 gap-2.5 pb-20">
                         {discoveredFiles.map((file: any) => (
-                            <AssetCard 
-                                key={file.id} file={file} isSelected={selectedFile?.id === file.id}
-                                onSelect={() => setSelectedFile(file)}
-                            />
+                            <AssetCard key={file.id} file={file} isSelected={selectedFile?.id === file.id} onSelect={() => setSelectedFile(file)} />
                         ))}
-                        </AnimatePresence>
                     </div>
                 </motion.div>
             )}
           </AnimatePresence>
         </section>
+
+        <footer className="h-[22px] bg-[#071018] border-t border-[#1a2e42] flex items-center px-4 gap-6 z-30 flex-shrink-0">
+            <StatusItem label="QDRANT · LOCAL" />
+            <StatusItem label="CLIP · ViT-B/32" />
+            <div className="ml-auto flex items-center gap-2">
+                <span className="text-[9px] font-mono text-[var(--text-dead)] uppercase tracking-widest">Vectors ·</span>
+                <span className="text-[9px] font-mono text-[var(--accent)] font-bold">{stats.totalImages}</span>
+            </div>
+        </footer>
       </main>
 
-      {/* 3. INSPECTOR PANEL */}
       <AnimatePresence>
         {selectedFile && (
-            <motion.aside 
-                initial={{ x: 300 }} animate={{ x: 0 }} exit={{ x: 300 }}
-                className="w-80 border-l border-[#00223a] bg-[#001424] flex flex-col z-40 shadow-2xl"
-            >
-                <div className="h-12 flex items-center justify-between px-5 border-b border-[#00223a]">
-                    <span className="text-[10px] font-black text-[#6688cc] uppercase tracking-widest font-mono">Asset Metadata</span>
-                    <button onClick={() => setSelectedFile(null)} className="p-1.5 hover:bg-[#00223a] rounded text-[#6688cc] transition-colors">
-                        <X size={14} />
-                    </button>
+            <motion.aside initial={{ x: 300 }} animate={{ x: 0 }} exit={{ x: 300 }} className="w-72 border-l border-[var(--border0)] bg-[var(--bg2)] flex flex-col z-40 shadow-2xl">
+                <div className="h-11 flex items-center justify-between px-4 border-b border-[var(--border0)] bg-[var(--bg1)]">
+                    <span className="text-[10px] font-black text-[var(--text3)] uppercase tracking-widest font-mono">Metadata</span>
+                    <button onClick={() => setSelectedFile(null)} className="p-1 hover:bg-[var(--bg3)] rounded text-[var(--text3)] transition-colors"><X size={14} /></button>
                 </div>
-                
-                <div className="flex-1 overflow-y-auto p-5 space-y-8">
-                    <div className="aspect-square bg-[#000c18] rounded-xl border border-[#00223a] overflow-hidden group relative flex items-center justify-center shadow-inner">
+                <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
+                    <div className="aspect-square bg-[var(--bg0)] rounded border border-[var(--border0)] overflow-hidden group relative flex items-center justify-center shadow-inner">
                         {selectedFile.thumbnailPath ? (
-                            <img 
-                                src={`http://localhost:8080/api/media/thumbnail?path=${encodeURIComponent(selectedFile.thumbnailPath)}`}
-                                className="w-full h-full object-contain p-2"
-                            />
-                        ) : <ImageIcon size={48} className="opacity-5" />}
-                        <button 
-                            onClick={() => window.electronAPI.openFile(selectedFile.path)}
-                            className="absolute inset-0 bg-[#000c18]/80 opacity-0 group-hover:opacity-100 transition-all flex flex-col items-center justify-center gap-3 text-[10px] font-black text-white uppercase tracking-widest font-mono"
-                        >
-                            <ExternalLink size={20} className="text-[#1085bb]" />
-                            Open Original
-                        </button>
+                            <img src={`http://localhost:8080/api/media/thumbnail?path=${encodeURIComponent(selectedFile.thumbnailPath)}`} className="w-full h-full object-contain p-2" />
+                        ) : <ImageIcon size={32} className="opacity-5" />}
+                        <button onClick={() => window.electronAPI.openFile(selectedFile.path)} className="absolute inset-0 bg-[var(--bg0)]/90 opacity-0 group-hover:opacity-100 transition-all flex flex-col items-center justify-center gap-2 text-[10px] font-bold text-white uppercase tracking-widest font-mono"><ExternalLink size={16} className="text-[var(--accent)]" /> Open Original</button>
                     </div>
-
-                    <div className="space-y-6">
+                    <div className="space-y-5">
                         <InspectorItem label="Identifier" value={selectedFile.id} mono />
                         <InspectorItem label="Filename" value={selectedFile.filename} />
                         <div className="space-y-1.5">
-                            <h4 className="text-[9px] font-black text-[#6688cc] uppercase tracking-widest opacity-40 font-mono">Neural Confidence</h4>
+                            <h4 className="text-[9px] font-medium text-[var(--text3)] uppercase tracking-[0.06em] font-mono">Neural Match</h4>
                             <div className="flex items-center gap-3">
-                                <div className="flex-1 h-1.5 bg-[#000c18] rounded-full overflow-hidden border border-[#00223a]">
-                                    <div className="h-full bg-cyan-500" style={{ width: `${Math.round((selectedFile.confidence || 0.9) * 100)}%` }} />
+                                <div className="flex-1 h-0.5 bg-[var(--bg0)] rounded-full overflow-hidden border border-[var(--border0)]">
+                                    <div className="h-full bg-[var(--accent)]" style={{ width: `${Math.round((selectedFile.confidence || 0.9) * 100)}%` }} />
                                 </div>
-                                <span className="text-[10px] font-black text-cyan-400 font-mono">{Math.round((selectedFile.confidence || 0.9) * 100)}%</span>
+                                <span className="text-[10px] font-bold text-[var(--text0)] font-mono">{Math.round((selectedFile.confidence || 0.9) * 100)}%</span>
                             </div>
                         </div>
-                        <InspectorItem label="System Path" value={selectedFile.path} mono bg />
+                        <InspectorItem label="Path" value={selectedFile.path} mono bg />
                     </div>
                 </div>
-
-                <div className="p-5 border-t border-[#00223a] bg-[#000c18]/50 space-y-2">
-                    <button 
-                        onClick={() => window.electronAPI.showInFolder(selectedFile.path)}
-                        className="w-full py-2.5 bg-[#1085bb] text-white text-[10px] font-black rounded uppercase tracking-widest hover:bg-[#1499cc] transition-all font-mono shadow-lg shadow-blue-900/20 active:scale-95"
-                    >
-                        Reveal in Explorer
-                    </button>
-                    <button 
-                        onClick={() => navigator.clipboard.writeText(selectedFile.path)}
-                        className="w-full py-2 bg-transparent border border-[#00223a] text-[#6688cc] text-[9px] font-black rounded uppercase tracking-widest hover:bg-[#00223a] transition-all font-mono"
-                    >
-                        Copy Absolute Path
-                    </button>
+                <div className="p-4 border-t border-[var(--border0)] bg-[var(--bg1)] space-y-2">
+                    <button onClick={() => window.electronAPI.showInFolder(selectedFile.path)} className="w-full py-1.5 bg-[var(--accent)] text-white text-[10px] font-bold rounded uppercase tracking-widest hover:brightness-110 active:scale-95 font-mono">Reveal in Finder</button>
                 </div>
             </motion.aside>
         )}
@@ -378,90 +364,122 @@ export default function App() {
   )
 }
 
-function AssetCard({ file, isSelected, onSelect }: { file: any, isSelected: boolean, onSelect: () => void }) {
-    const [imgError, setImgError] = useState(false);
-    const confidence = file.confidence || 0.9;
-    
-    return (
-        <motion.div 
-            layout initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
-            onClick={onSelect}
-            className={`aspect-square bg-[#001424] rounded border flex flex-col items-center justify-center group relative overflow-hidden transition-all duration-500 cursor-pointer
-                ${isSelected ? 'border-[#1085bb] ring-1 ring-[#1085bb]/20 scale-[0.96]' : 'border-[#00223a] hover:border-[#6688cc]/30'}
-                ${confidence < 0.65 ? 'opacity-30 grayscale hover:opacity-100 hover:grayscale-0' : 'opacity-100'}
-            `}
-        >
-            {file.thumbnailPath && !imgError ? (
-            <img 
-                src={`http://localhost:8080/api/media/thumbnail?path=${encodeURIComponent(file.thumbnailPath)}`}
-                alt={file.filename}
-                onError={() => setImgError(true)}
-                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-            />
-            ) : (
-            <div className="flex flex-col items-center gap-1.5 opacity-10 group-hover:opacity-30 transition-opacity">
-                <ImageIcon size={24} className="text-white" strokeWidth={1} />
-                <span className="text-[7px] font-mono uppercase tracking-tighter px-2 truncate w-full text-center">
-                    {imgError ? 'Format Error' : 'No Preview'}
-                </span>
-            </div>
-            )}
-            
-            {confidence >= 0.85 && (
-                <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-[#1085bb] text-white text-[7px] font-black rounded uppercase tracking-tighter z-30 shadow-xl font-mono">
-                    Strong Match
-                </div>
-            )}
-            
-            <div className={`absolute bottom-0 left-0 h-0.5 bg-[#1085bb] transition-all duration-500`} style={{ width: `${Math.round(confidence * 100)}%` }} />
-        </motion.div>
-    );
-}
-
 function SidebarItem({ icon, label, active = false, onClick }: { icon: any, label: string, active?: boolean, onClick?: () => void }) {
   return (
-    <button 
-      onClick={onClick}
-      className={`w-full flex items-center gap-3 px-3 py-2 rounded transition-all ${active ? 'bg-[#1085bb] text-white shadow-lg' : 'text-[#6688cc] hover:bg-[#00223a] hover:text-[#dee3e4]'}`}
-    >
-      <div className="opacity-80">{icon}</div>
-      <span className="text-[10px] font-black tracking-widest uppercase font-mono">{label}</span>
+    <button onClick={onClick} className={`w-full flex items-center gap-2.5 px-3 py-1.5 cursor-default transition-all border-l-2 ${active ? 'bg-[var(--accent)]/10 text-[var(--text0)] border-[var(--accent)]' : 'text-[var(--text2)] border-transparent hover:bg-white/5 hover:text-[var(--text1)]'}`}>
+      <div className="opacity-80 flex-shrink-0">{icon}</div>
+      <span className="text-[12px] font-medium tracking-tight font-sans">{label}</span>
     </button>
   )
 }
 
-function StatItem({ label, value }: any) {
+function StatRow({ label, value }: any) {
     return (
-        <div className="flex justify-between items-center text-[9px] font-mono">
-            <span className="text-[#6688cc] opacity-40 uppercase">{label}</span>
-            <span className="text-white font-bold">{value}</span>
+        <div className="flex justify-between items-baseline text-[10px] font-mono">
+            <span className="text-[var(--text3)] uppercase tracking-[0.05em]">{label}</span>
+            <span className="text-[var(--text2)] font-bold">{value}</span>
+        </div>
+    )
+}
+
+function SectionTitle({ label }: { label: string }) {
+    return (
+        <div className="text-[10px] font-medium text-[var(--text3)] uppercase tracking-[0.15em] mb-3 font-mono">{label}</div>
+    )
+}
+
+function ActivityStat({ label, value, barPct, subtext }: any) {
+    return (
+        <div className="space-y-1 font-sans">
+            <div className="flex justify-between items-baseline">
+                <span className="text-[12px] text-[var(--text1)]">{label}</span>
+                <span className="text-[17px] font-mono font-medium text-[var(--text0)]">{value}</span>
+            </div>
+            <div className="h-0.5 w-full bg-[var(--bg0)] rounded-full overflow-hidden mt-1">
+                <motion.div initial={{ width: 0 }} animate={{ width: `${barPct}%` }} transition={{ duration: 1 }} className="h-full bg-[var(--accent)]" />
+            </div>
+            {subtext && <p className="text-[10px] text-[var(--text3)] mt-2 font-mono italic">{subtext}</p>}
+        </div>
+    )
+}
+
+function HistoryRow({ index, entry, onRerun }: any) {
+    return (
+        <div onClick={() => onRerun(entry.query)} className="grid grid-cols-[18px_1fr_auto_50px] gap-2 py-1.5 border-b border-[var(--border0)] last:border-0 hover:bg-[var(--bg3)] px-4 transition-colors group cursor-default">
+            <span className="text-[10px] font-mono text-[var(--text-dead)] text-right">{index}.</span>
+            <span className="text-[12px] text-[var(--text1)] group-hover:text-[var(--text0)] truncate font-sans">"{entry.query}"</span>
+            <span className="text-[10px] font-mono text-[var(--accent)] opacity-70 group-hover:opacity-100">{entry.score.toFixed(2)}</span>
+            <span className="text-[10px] font-mono text-[var(--text-dead)] text-right">{entry.time}</span>
+        </div>
+    )
+}
+
+function TipBox({ cmd, desc }: any) {
+    return (
+        <div className="border-b border-[var(--border0)] pb-3 last:border-0 group cursor-default">
+            <div className="flex items-center gap-1.5 mb-1">
+                <span className="text-[var(--accent)] font-mono text-[11px]">&gt;</span>
+                <span className="text-[11px] font-mono text-[var(--text1)] group-hover:text-[var(--text0)] transition-colors">"{cmd}"</span>
+            </div>
+            <p className="text-[10px] text-[var(--text3)] pl-3.5 leading-snug font-sans uppercase tracking-tight">{desc}</p>
+        </div>
+    )
+}
+
+function AssetCard({ file, isSelected, onSelect }: { file: any, isSelected: boolean, onSelect: () => void }) {
+    const [imgError, setImgError] = useState(false);
+    const confidence = file.confidence || 0.9;
+    return (
+        <motion.div layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onSelect} className={`aspect-square bg-[var(--bg1)] rounded-sm border flex flex-col items-center justify-center group relative overflow-hidden transition-all duration-300 cursor-pointer ${isSelected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/20' : 'border-[var(--border0)] hover:border-[var(--text3)]/50'} ${confidence < 0.65 ? 'opacity-30 grayscale' : 'opacity-100'}`}>
+            {file.thumbnailPath && !imgError ? (
+            <img src={`http://localhost:8080/api/media/thumbnail?path=${encodeURIComponent(file.thumbnailPath)}`} alt={file.filename} onError={() => setImgError(true)} className="w-full h-full object-cover grayscale-[0.05] group-hover:grayscale-0 transition-all duration-700" />
+            ) : (
+            <div className="opacity-10 group-hover:opacity-20 transition-opacity"><ImageIcon size={24} className="text-white" strokeWidth={1} /></div>
+            )}
+            <div className={`absolute left-0 top-0 bottom-0 w-[2px] transition-all ${confidence >= 0.85 ? 'bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]' : 'bg-transparent'}`} />
+        </motion.div>
+    );
+}
+
+function StatusItem({ label }: { label: string }) {
+    return (
+        <div className="flex items-center gap-1.5">
+            <div className="w-1 h-1 rounded-full bg-[var(--accent)] opacity-50" />
+            <span className="text-[9px] font-mono text-[var(--text3)] tracking-[0.1em]">{label}</span>
         </div>
     )
 }
 
 function InspectorItem({ label, value, mono = false, bg = false }: any) {
     return (
-        <div className="space-y-1.5">
-            <h4 className="text-[9px] font-black text-[#6688cc] uppercase tracking-widest opacity-40 font-mono">{label}</h4>
-            <p className={`text-[10px] leading-relaxed ${mono ? 'font-mono' : 'font-bold text-[#dee3e4]'} ${bg ? 'bg-[#000c18] p-2 rounded border border-[#00223a]' : ''} break-all`}>
-                {value}
-            </p>
+        <div className="space-y-1.5 font-sans">
+            <h4 className="text-[9px] font-black text-[var(--text3)] uppercase tracking-[0.06em] font-mono">{label}</h4>
+            <p className={`text-[11px] leading-relaxed ${mono ? 'font-mono text-[var(--text2)]' : 'font-semibold text-[var(--text1)]'} ${bg ? 'bg-[var(--bg0)] p-2 rounded border border-[var(--border0)]' : ''} break-all`}>{value}</p>
         </div>
     )
 }
 
+function LumaIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="2"  y="2"  width="5" height="5" rx="1" fill="var(--accent)" />
+      <rect x="9"  y="2"  width="5" height="5" rx="1" fill="var(--accent)" opacity="0.6" />
+      <rect x="2"  y="9"  width="5" height="5" rx="1" fill="var(--accent)" opacity="0.6" />
+      <rect x="9"  y="9"  width="5" height="5" rx="1" fill="var(--accent)" opacity="0.3" />
+    </svg>
+  );
+}
+
 function OnboardingCard({ step, title, desc, icon, onClick }: any) {
     return (
-        <button onClick={onClick} className="flex-1 p-10 bg-[#001424] border border-[#00223a] rounded-2xl text-left space-y-4 hover:border-[#1085bb]/40 transition-all shadow-2xl group active:scale-95">
+        <button onClick={onClick} className="flex-1 p-8 bg-[var(--bg1)] border border-[var(--border0)] rounded-xl text-left space-y-4 hover:border-[var(--accent)]/40 transition-all shadow-2xl group active:scale-[0.98]">
             <div className="flex justify-between items-start">
-                <div className="w-10 h-10 bg-[#1085bb]/10 rounded-lg flex items-center justify-center text-[#1085bb] group-hover:bg-[#1085bb]/20 transition-colors">
-                    {icon}
-                </div>
-                <span className="text-[10px] font-black text-[#6688cc] opacity-20 font-mono">{step}</span>
+                <div className="w-10 h-10 bg-[var(--accent)]/10 rounded flex items-center justify-center text-[var(--accent)] group-hover:bg-[var(--accent)]/20 transition-colors">{icon}</div>
+                <span className="text-[10px] font-mono text-[var(--text3)] opacity-20 font-bold">{step}</span>
             </div>
             <div className="space-y-1">
-                <h3 className="font-bold text-white text-base uppercase tracking-tight">{title}</h3>
-                <p className="text-xs text-[#6688cc] leading-relaxed">{desc}</p>
+                <h3 className="font-bold text-[var(--text0)] text-sm uppercase tracking-tight font-sans">{title}</h3>
+                <p className="text-[11px] text-[var(--text3)] leading-relaxed font-sans">{desc}</p>
             </div>
         </button>
     )

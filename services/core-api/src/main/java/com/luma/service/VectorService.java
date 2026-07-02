@@ -74,6 +74,23 @@ public class VectorService {
         }
     }
 
+    public List<Points.ScoredPoint> findSimilar(String pointId, int limit, float threshold) {
+        try {
+            // Using recommend API to find points similar to an existing point ID
+            return client.recommendAsync(Points.RecommendPoints.newBuilder()
+                    .setCollectionName(COLLECTION_NAME)
+                    .addPositive(Points.PointId.newBuilder().setUuid(pointId).build())
+                    .setLimit(limit)
+                    .setScoreThreshold(threshold)
+                    .setWithPayload(Points.WithPayloadSelector.newBuilder().setEnable(true).build())
+                    .build()
+            ).get();
+        } catch (Exception e) {
+            log.error("Failed to find similar points in Qdrant using recommend API", e);
+            return List.of();
+        }
+    }
+
     @PreDestroy
     public void shutdown() {
         if (client != null) {

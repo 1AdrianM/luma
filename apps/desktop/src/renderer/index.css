@@ -1,24 +1,46 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  font-family: 'IBM Plex Sans', sans-serif;
+  /* Tokens based on the new Design System */
+  --bg0: #071018;
+  --bg1: #0d1b2a;
+  --bg2: #0a1520;
+  --bg3: #0f1e2d;
+  
+  --border0: #1a2e42;
+  
+  --text0: #c8dff0;
+  --text1: #b0c8e0;
+  --text2: #7a9ab5;
+  --text3: #3a5570;
+  --text-dead: #2a4055;
+  
+  --accent: #1a7db5;
+  --accent-dim: #2a5070;
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: #000c18;
-  color: #dee3e4;
+  background-color: var(--bg0);
+  color: var(--text1);
+  /* Native Font Stack */
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+
+.font-mono {
+  font-family: 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
 }
 
 .custom-scrollbar::-webkit-scrollbar {
-  width: 4px;
+  width: 5px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
@@ -26,24 +48,27 @@ body {
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #00223a;
+  background: var(--border0);
   border-radius: 10px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #1085bb;
+  background: var(--accent);
 }
 
-/* No-drag utility for specific elements inside drag regions */
+.drag {
+  -webkit-app-region: drag;
+}
+
 .no-drag {
   -webkit-app-region: no-drag;
 }
 
-/* Custom shadow for Abyss theme */
-.shadow-glow {
-  box-shadow: 0 0 15px rgba(16, 133, 187, 0.2);
+/* Custom transitions */
+.fade-enter {
+  opacity: 0;
 }
-
-.font-mono {
-  font-family: 'JetBrains Mono', monospace;
+.fade-enter-active {
+  opacity: 1;
+  transition: opacity 150ms ease-in;
 }

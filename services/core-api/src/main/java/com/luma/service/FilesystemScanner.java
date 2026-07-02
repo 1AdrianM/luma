@@ -46,28 +46,9 @@ public class FilesystemScanner {
                     @Override
                     public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                         if (isSupported(file)) {
-                            try {
-                                String absolutePath = file.toAbsolutePath().toString();
-                                var existing = repository.findFirstByPath(absolutePath);
-
-                                // Check if we should re-process
-                                LocalDateTime lastModified = LocalDateTime.ofInstant(attrs.lastModifiedTime().toInstant(), ZoneId.systemDefault());
-                                
-                                if (existing.isPresent() && !isModified(existing.get(), attrs, lastModified)) {
-                                    log.debug("Skipping unchanged file: {}", file);
-                                    sink.emitNext(existing.get(), Sinks.EmitFailureHandler.FAIL_FAST);
-                                    return FileVisitResult.CONTINUE;
-                                }
-
-                                String thumbPath = thumbnailService.generateThumbnail(file);
-                                Metadata metadata = saveOrUpdateMetadata(file, attrs, thumbPath, existing.orElse(null));
-                                
-                                if (metadata != null) {
-                                    sink.emitNext(metadata, Sinks.EmitFailureHandler.FAIL_FAST);
-                                    processAI(file, metadata.getId());
-                                }
-                            } catch (Exception e) {
-                                log.error("Failed to process file: {}", file, e);
+                            Metadata metadata = processFile(file, attrs);
+                            if (metadata != null) {
+                                sink.emitNext(metadata, Sinks.EmitFailureHandler.FAIL_FAST);
                             }
                         }
                         return FileVisitResult.CONTINUE;
@@ -92,8 +73,32 @@ public class FilesystemScanner {
         return sink.asFlux();
     }
 
+    public Metadata processFile(Path file, BasicFileAttributes attrs) {
+        try {
+            String absolutePath = file.toAbsolutePath().toString();
+            var existing = repository.findFirstByPath(absolutePath);
+
+            // Check if we should re-process
+            LocalDateTime lastModified = LocalDateTime.ofInstant(attrs.lastModifiedTime().toInstant(), ZoneId.systemDefault());
+            
+            if (existing.isPresent() && !isModified(existing.get(), attrs, lastModified)) {
+                return existing.get();
+            }
+
+            String thumbPath = thumbnailService.generateThumbnail(file);
+            Metadata metadata = saveOrUpdateMetadata(file, attrs, thumbPath, existing.orElse(null));
+            
+            if (metadata != null) {
+                processAI(file, metadata.getId());
+            }
+            return metadata;
+        } catch (Exception e) {
+            log.error("Failed to process file: {}", file, e);
+            return null;
+        }
+    }
+
     private boolean isModified(Metadata existing, BasicFileAttributes attrs, LocalDateTime currentModified) {
-        // Safe check: size or modified date change means we re-process
         return existing.getSize() != attrs.size() || 
                !existing.getModifiedAt().isEqual(currentModified);
     }
