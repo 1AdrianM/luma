@@ -1,7 +1,16 @@
 # Luma Project Status
 
 **Last sync:** DEVLOG.md (`/run/media/.../Luma/DEVLOG.md`)
-**Git:** `master` · HEAD `6fc66c3` (Abyss Pro nativization) · **working tree sucio**
+**Git:** `master` · HEAD `10403d3` (refactor App.tsx + polish UI + watcher hardening) · **working tree limpio**
+
+## Session continuity
+<!-- El usuario registra aquí el ID de la sesión de opencode para retomar en otra ventana. -->
+- **opencode session id:** _<pendiente de completar al cerrar>_
+- **última fecha activa:** 2026-07-02
+- **próximo bloque a ejecutar:** Bloque 4.3 (lazy VectorService) → 4.1 (Duplicate Management) → 4.2 (OCR Enrichment); ver sección "Próxima sesión" más abajo.
+
+> Historial de sesiones de Gemini CLI en `DEVLOG.md`. Para reanudar aquella:
+> `gemini --resume e473e7f1-32b7-4601-be9e-d3c3a3c07e38`
 
 ## Core Architecture
 - **Desktop:** Electron + React + Vite + Tailwind (Abyss Pro UI — `App.tsx` ~486 líneas monolítico)
@@ -44,10 +53,55 @@
 > API compila limpio (`./gradlew compileJava` → `BUILD SUCCESSFUL in 8s`). El fallo fue
 > transitorio (archivos en mid-edit durante la sesión); no bloquea nuevo trabajo.
 
-## Estado del plan (polish UI en curso)
-Trabajo activo: **UI polish** (ver `PLAN.md` en HEAD tras commit, o sección siguiente en `DEVLOG.md`).
-Pendientes UI detectados:
-- Hero "Memory Retrieval" permanece como onboarding (`isHome`) — la idea era redirigirlo a "Recent Searches" tras primer indexado.
-- Sin barra de progreso durante escaneo de folder/disks.
-- Thumbnails faltantes: ~60–70 de cada 100 imágenes fallan → requiere placeholder/ícono genérico robusto.
-- Sensación aún "web" — reforzar affordances de desktop (menús contextuales, double-click reveal, drag-and-drop nativo).
+## Estado del plan (polish UI cerrado 2026-07-02)
+
+4 commits semánticos aplicados en orden estricto (HEAD `10403d3`):
+
+| Bloque | Commit | Qué |
+|--------|--------|------|
+| 0 — Higiene | `20bec2a` | Commit del working tree (Folder Watcher, Duplicates, Library) |
+| 1 — Polish UI | `b4bb918` | Progress bar real, context menu, thumbnail placeholder, onboarding redirect |
+| 3 — Hardening watcher | `1e06918` | findByPathOrderByModifiedAtDesc + debounce 500ms en watcher |
+| 2 — Refactor | `10403d3` | App.tsx → 14 módulos (components/ + views/) + wire-fix handleStartIndexing |
+
+**Verificaciones pasadas (2026-07-02):**
+- `apps/desktop` tsc + vite build verdes
+- Core API `./gradlew compileJava` y `bootRun` con Qdrant up → `Started LumaApplication`
+
+## Próxima sesión — Bloque 4 (fase 1 real)
+
+### Build error resuelto hoy
+- Síntoma: `BUILD FAILED in 22s` sin causa visible en stacktrace.
+- Causa: Qdrant no estaba running; `VectorService.@PostConstruct` aborta el contexto si no
+  reachea `localhost:6334` al arranque, y `DuplicateController` lo arrastra.
+- Fix: `docker compose up -d qdrant` (luma-qdrant-1, 1.18.2, gRPC 6334).
+- Deuda abierta: hacer lazy connection + retry para soportar arranque sin Qdrant.
+
+### TO-DO Bloque 4
+- **4.1 Duplicate Management UI** — acciones Keep / Reveal / Move-to-trash. Definir la
+  política "trash" (preferible `.luma-trash/` local por la cautela del usuario sobre
+  control del disco).
+- **4.2 OCR Enrichment** (lo que la sesión original dejó sin empezar):
+  - Extender `luma.proto` con `ExtractText`.
+  - PaddleOCR/EasyOCR en `services/ai-service/main.py`.
+  - Columna `ocr_text` en `Metadata` + `schema.sql`.
+  - Score híbrido en `SearchController` (visual + ocr + metadata).
+  - Toggle "Include OCR matches" en UI.
+- **4.3 Robustez arranque Core API** — lazy connection + 503 retry para VectorService.
+
+### Smoke test end-to-end (recomendado antes de empezar Bloque 4)
+1. `docker compose up -d qdrant`
+2. `node tools/scripts/start-all.js`
+3. Pick folder → ver progreso y assets indexándose
+4. Search query → matches con barra de confianza en inspector
+5. Library browsable; Duplicates listados
+6. Right-click tile → Open / Reveal / Copy Path / Inspect
+
+
+                                   ▄     
+  █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+  █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+  ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+  Session   Recopilar contexto de md, cache Gemini y git
+  Continue  opencode -s ses_0dff736a1ffetdDZf5AWoWQEdr

@@ -141,3 +141,99 @@ La decisión de adoptar el modelo "híbrido" (Virtual Threads + WebFlux) fue exp
 "hybrid bridge" que explique que Virtual Threads ejecutan los bloques y WebFlux envuelve
 cada bloque para stream/SSE — esto evita que futuros contribuidores lo deshagan por
 "redundancia".
+
+---
+
+## 2026-07-02 — Sesión de polish UI y refactor
+
+### Build error encontrado (diagnóstico)
+Síntoma: `./gradlew bootRun` terminaba con `BUILD FAILED in 22s` y el stacktrace de
+Gradle no revelaba la causa. Filtrando por `Caused by` se identificó:
+
+```
+UnsatisfiedDependencyException: Error creating bean with name 'duplicateController'
+  └── 'vectorService': Invocation of init method failed
+        └── io.grpc.StatusRuntimeException: UNAVAILABLE: io exception
+              └── ConnectException: finishConnect failed: localhost/[::1]:6334
+```
+
+**Causa raíz:** Qdrant no estaba corriendo. `VectorService` tiene un init-method
+(`@PostConstruct`) que bloquea el contexto de Spring si no puede reachear Qdrant al
+arranque, y `DuplicateController` no puede inyectar el bean muerto → falla en cascada.
+
+**Acción tomada:** `docker compose up -d qdrant` → subió el contenedor `luma-qdrant-1`
+(Qdrant 1.18.2, REST 6333 / gRPC 6334) → `bootRun` terminó en
+`Started LumaApplication in 15.699 seconds`.
+
+**Riesgo abierto (deuda técnica):** el arranque de Core API es **hard-coded-dependiente**
+de que Qdrant esté vivo en t=0. No hay reconnect ni fallback. Recomendación para
+próxima sesión: hacer que `VectorService` no aborte el contexto si Qdrant no responde
+en el init, y que los endpoints que dependan de vectores respondan 503 con retry
+(lazy connection). Esto permite testing del backend con Qdrant abajo.
+
+---
+
+## Commits de la sesión 2026-07-02
+
+| Commit | Bloque | Descripción |
+|--------|--------|--------------|
+| `20bec2a` | 0 — Higiene | Commit del working tree sucio dejado por la sesión `e473e7f1`: FolderWatcher, Duplicate Finder, Library API, ProjectStatus y DevLog. |
+| `b4bb918` | 1 — Polish UI | Progress bar real durante escaneo (stream SSE); menú contextual desktop (Open / Reveal / Copy Path / Inspect) con doble-click reveal; placeholder de thumbnail robusto (tile con filename en vez de `opacity-10`); onboarding redirige a dashboard una vez hay historial. |
+| `1e06918` | 3 — Hardening watcher | `MetadataRepository.findByPathOrderByModifiedAtDesc` + `findLatestByPath` reemplazan `findFirstByPath` (ya no throw bajo >/1 row); `FilesystemScanner.processFile` purga stale dup rows; `FolderWatcherService` debounce 500 ms por path (ScheduledExecutor) para colapsar ENTRY_CREATE + ENTRY_MODIFY. |
+| `10403d3` | 2 — Refactor | `App.tsx` de 528 líneas → orquestador + 9 módulos en `components/` y 5 vistas en `views/`. Wire-fix: `handleStartIndexing` estaba definido pero nunca invocado → pick folder era no-op; ahora se encadena desde `handleSelectFolder`. |
+
+### Verificaciones pasadas
+- `./gradlew compileJava` → `BUILD SUCCESSFUL`
+- `apps/desktop`: `tsc --noEmit` limpio + `vite build` verde (renderer + main + preload)
+- `./gradlew bootRun` con Qdrant up → `Started LumaApplication in 15.699 seconds`
+
+### Hallazgos no triviales
+- **Wire-break silencioso heredado:** `handleStartIndexing` era dead code desde el MVP.
+  El "pick folder no escanea" reportado por el usuario en sesiones previas era este bug,
+  no de scanner. Corregido en `10403d3`.
+- **No-idempotencia del schema:** `CREATE TABLE IF NOT EXISTS` no re-aplica UNIQUE cuando
+  la tabla ya existe sin la constraint. Las dup rows acumuladas durante las sesiones
+  previas disparaban `IncorrectResultSizeDataAccessException`. La purga incremental en
+  `processFile` restaura la surface UNIQUE archivo-a-archivo, sin migración destructiva.
+
+---
+
+## Pendiente para la próxima sesión — Bloque 4 (Phase 1 real)
+
+### 4.1 — Duplicate Management UI (frontend, alcance mediano)
+- `Duplicates.tsx` hoy sólo lista grupos. Añadir acciones por grupo:
+  - `Keep original` (no-op, marca el grupo como resuelto en UI).
+  - `Reveal` (ya existe por duplicado).
+  - `Move duplicate to trash` → requiere endpoint `DELETE /api/library/{id}` que mueva
+    el archivo real (con la cautela explícita del usuario: *"no darle total control sobre
+    el disco, es peligroso"*). Decisión pendiente:ите mover a una `.luma-trash/` local
+    en vez de `Trash` del SO, para mid-control.
+- Refrescar grupos tras acción.
+
+### 4.2 — OCR Enrichment (cross-layer, alcance grande)
+**Lo que falta por hacer** (la pregunta final sin respuesta de la sesión `e473e7f1`):
+- Extender `shared/contracts/luma.proto` con un nuevo RPC `ExtractText(ImageRequest)
+  returns (TextResponse)`.
+- Implementar en `services/ai-service/main.py` con PaddleOCR o EasyOCR (preferir
+  EasyOCR por dependencias más livianas; PaddleOCR si se quiere español robusto).
+- En el `AIServiceClient` de Java agregar `extractText(bytes, filename)` con reactive
+  wrap del stub gRPC.
+- Persistir OCR text en `Metadata` (nueva columna `ocr_text TEXT`) y `schema.sql`.
+- Integrar en `SearchController`: score híbrido
+  `visual_similarity + ocr_similarity + metadata_boost` (especificado en
+  `Luma-Specification-v0.1.md` como Phase 2 pero acelerable).
+- UI: toggle "Include OCR matches" en `SearchBar.tsx`.
+
+### 4.3 — Bug abierto: arranque duro de Core API (deuda de robustez)
+- `VectorService` no debe abortar el arranque si Qdrant está abajo al t=0.
+- Implementar lazy connection con retry-backoff; endpoints vector-dependientes responden
+  503 hasta que Qdrant viva. Permite probar backend sin infra.
+
+### 4.4 — Smoke test end-to-end pendiente
+Antes de abrir Bloque 4 el usuario debe ejecutar manualmente el happy path:
+1. `docker compose up -d qdrant` (ya verificado 2026-07-02)
+2. `node tools/scripts/start-all.js`
+3. Pick folder → ver progreso y assets indexándose en el grid
+4. Search query → verificar match visual y barra de confianza en el inspector
+5. Library → browsable; Duplicates → grupos listados
+6. Click derecho en tile → Open / Reveal / Copy Path / Inspect
