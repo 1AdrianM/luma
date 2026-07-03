@@ -14,6 +14,10 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Service
@@ -21,17 +25,65 @@ public class VectorService {
 
     private static final String COLLECTION_NAME = "images";
     private static final int VECTOR_SIZE = 512; // CLIP ViT-B/32 size
+    private static final String HOST = "localhost";
+    private static final int PORT = 6334;
+    private static final long RECONNECT_DELAY_SECONDS = 5;
 
-    private QdrantClient client;
+    private volatile QdrantClient client;
+    private final AtomicBoolean collectionReady = new AtomicBoolean(false);
+    private final AtomicBoolean shutdownRequested = new AtomicBoolean(false);
+    private ScheduledExecutorService reconnectExecutor;
 
     @PostConstruct
-    public void init() throws ExecutionException, InterruptedException {
-        this.client = new QdrantClient(QdrantGrpcClient.newBuilder("localhost", 6334, false).build());
-        
+    public void init() {
+        // Defer connection so a missing Qdrant at startup does not abort the
+        // Spring context. A background task keeps retrying until it succeeds.
+        reconnectExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "qdrant-reconnect");
+            t.setDaemon(true);
+            return t;
+        });
+        reconnectExecutor.scheduleWithFixedDelay(this::tryConnect, 0, RECONNECT_DELAY_SECONDS, TimeUnit.SECONDS);
+        log.info("VectorService scheduled background connect to Qdrant {}:{} (every {}s)", HOST, PORT, RECONNECT_DELAY_SECONDS);
+    }
+
+    private synchronized void tryConnect() {
+        if (shutdownRequested.get() || isAlive()) return;
+        try {
+            QdrantClient candidate = new QdrantClient(QdrantGrpcClient.newBuilder(HOST, PORT, false).build());
+            candidate.listCollectionsAsync().get(); // ping
+            this.client = candidate;
+            ensureCollection();
+            if (collectionReady.compareAndSet(false, true)) {
+                log.info("🛰️ Connected to Qdrant at {}:{} and collection '{}' is ready", HOST, PORT, COLLECTION_NAME);
+            } else {
+                log.debug("Reconnected to Qdrant at {}:{}", HOST, PORT);
+            }
+        } catch (Exception e) {
+            log.warn("Qdrant not reachable at {}:{} — retrying in {}s ({}: {})", HOST, PORT, RECONNECT_DELAY_SECONDS,
+                    e.getClass().getSimpleName(), e.getMessage());
+        }
+    }
+
+    private boolean isAlive() {
+        if (client == null) return false;
+        try {
+            client.listCollectionsAsync().get();
+            return true;
+        } catch (Exception e) {
+            // channel may be stale; drop the client so tryConnect rebuilds it
+            safeClose(client);
+            this.client = null;
+            this.collectionReady.set(false);
+            return false;
+        }
+    }
+
+    private void ensureCollection() throws ExecutionException, InterruptedException {
         List<String> collections = client.listCollectionsAsync().get();
         if (!collections.contains(COLLECTION_NAME)) {
             log.info("Creating Qdrant collection: {}", COLLECTION_NAME);
-            client.createCollectionAsync(COLLECTION_NAME, 
+            client.createCollectionAsync(COLLECTION_NAME,
                 VectorParams.newBuilder()
                     .setDistance(Distance.Cosine)
                     .setSize(VECTOR_SIZE)
@@ -40,20 +92,36 @@ public class VectorService {
         }
     }
 
-    public void upsertVector(String id, List<Float> vector, String path) {
-        Points.PointStruct point = Points.PointStruct.newBuilder()
-                .setId(Points.PointId.newBuilder().setUuid(id).build())
-                .setVectors(Points.Vectors.newBuilder()
-                        .setVector(Points.Vector.newBuilder()
-                                .addAllData(vector)
-                                .build())
-                        .build())
-                .putPayload("path", ValueFactory.value(path))
-                .build();
+    private QdrantClient requireClient() {
+        QdrantClient c = this.client;
+        if (c == null || !collectionReady.get()) {
+            // try a synchronous reconnect attempt on demand
+            tryConnect();
+            c = this.client;
+        }
+        if (c == null || !collectionReady.get()) {
+            throw new QdrantUnavailableException("Qdrant is not reachable at " + HOST + ":" + PORT);
+        }
+        return c;
+    }
 
+    public void upsertVector(String id, List<Float> vector, String path) {
         try {
-            client.upsertAsync(COLLECTION_NAME, List.of(point)).get();
+            QdrantClient c = requireClient();
+            Points.PointStruct point = Points.PointStruct.newBuilder()
+                    .setId(Points.PointId.newBuilder().setUuid(id).build())
+                    .setVectors(Points.Vectors.newBuilder()
+                            .setVector(Points.Vector.newBuilder()
+                                    .addAllData(vector)
+                                    .build())
+                            .build())
+                    .putPayload("path", ValueFactory.value(path))
+                    .build();
+
+            c.upsertAsync(COLLECTION_NAME, List.of(point)).get();
             log.debug("Upserted vector for point: {}", id);
+        } catch (QdrantUnavailableException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Failed to upsert vector to Qdrant", e);
         }
@@ -61,13 +129,16 @@ public class VectorService {
 
     public List<Points.ScoredPoint> search(List<Float> queryVector, int limit) {
         try {
-            return client.searchAsync(Points.SearchPoints.newBuilder()
+            QdrantClient c = requireClient();
+            return c.searchAsync(Points.SearchPoints.newBuilder()
                     .setCollectionName(COLLECTION_NAME)
                     .addAllVector(queryVector)
                     .setLimit(limit)
                     .setWithPayload(Points.WithPayloadSelector.newBuilder().setEnable(true).build())
                     .build()
             ).get();
+        } catch (QdrantUnavailableException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Failed to search in Qdrant", e);
             return List.of();
@@ -76,8 +147,8 @@ public class VectorService {
 
     public List<Points.ScoredPoint> findSimilar(String pointId, int limit, float threshold) {
         try {
-            // Using recommend API to find points similar to an existing point ID
-            return client.recommendAsync(Points.RecommendPoints.newBuilder()
+            QdrantClient c = requireClient();
+            return c.recommendAsync(Points.RecommendPoints.newBuilder()
                     .setCollectionName(COLLECTION_NAME)
                     .addPositive(Points.PointId.newBuilder().setUuid(pointId).build())
                     .setLimit(limit)
@@ -85,6 +156,8 @@ public class VectorService {
                     .setWithPayload(Points.WithPayloadSelector.newBuilder().setEnable(true).build())
                     .build()
             ).get();
+        } catch (QdrantUnavailableException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Failed to find similar points in Qdrant using recommend API", e);
             return List.of();
@@ -93,8 +166,16 @@ public class VectorService {
 
     @PreDestroy
     public void shutdown() {
-        if (client != null) {
-            client.close();
+        shutdownRequested.set(true);
+        if (reconnectExecutor != null) {
+            reconnectExecutor.shutdownNow();
+        }
+        safeClose(client);
+    }
+
+    private void safeClose(QdrantClient c) {
+        if (c != null) {
+            try { c.close(); } catch (Exception ignored) {}
         }
     }
 }
