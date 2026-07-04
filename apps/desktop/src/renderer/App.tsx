@@ -178,7 +178,7 @@ export default function App() {
             ) : view === 'dashboard' ? (
               <Dashboard history={history} stats={stats} onRerun={(q) => { setSearchQuery(q); handleSearch(undefined, q); }} />
             ) : view === 'duplicates' ? (
-              <Duplicates groups={duplicateGroups} loading={searching} onReveal={window.electronAPI.showInFolder} />
+              <Duplicates groups={duplicateGroups} loading={searching} onReveal={window.electronAPI.showInFolder} onRefresh={findDuplicates} />
             ) : view === 'library' ? (
               <Library
                 sources={sources}

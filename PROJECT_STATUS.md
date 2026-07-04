@@ -6,11 +6,25 @@
 ## Session continuity
 <!-- El usuario registra aquí el ID de la sesión de opencode para retomar en otra ventana. -->
 - **opencode session id:** _<pendiente de completar al cerrar>_
-- **última fecha activa:** 2026-07-02
+- **última fecha activa:** 2026-07-03 (sesión pausada ~10:29 AST, se reanuda después de 5 PM por política laboral)
 - **próximo bloque a ejecutar:** Bloque 4.3 (lazy VectorService) → 4.1 (Duplicate Management) → 4.2 (OCR Enrichment); ver sección "Próxima sesión" más abajo.
 
 > Historial de sesiones de Gemini CLI en `DEVLOG.md`. Para reanudar aquella:
 > `gemini --resume e473e7f1-32b7-4601-be9e-d3c3a3c07e38`
+
+### 🔄 RESUME HERE — estado exacto al pausar (2026-07-03 10:29 AST)
+- **HEAD commit:** `87df917` (fix(core-api): lazy VectorService)
+- **Working tree sucio (NO commitear todavía — 4.1 es half-done):**
+  - `services/core-api/src/main/java/com/luma/service/TrashService.java` (nuevo, sin trackear)
+  - `services/core-api/src/main/java/com/luma/api/LibraryController.java` (modificado — `DELETE /assets/{id}` + `POST /trash/{name}/restore`)
+  - `services/core-api/src/main/java/com/luma/service/VectorService.java` (modificado — `deletePoint()`)
+- **Backend 4.1 compila verde** (`./gradlew compileJava` → BUILD SUCCESSFUL in 4s)
+- **Falta para cerrar 4.1:**
+  1. Frontend: actualizar `apps/desktop/src/renderer/views/Duplicates.tsx` con botones **Trash** (por duplicado, llama `DELETE /api/library/assets/{id}`) y **Keep** (por grupo, no-op visual).
+  2. Refrescar grupos tras trash.
+  3. `tsc --noEmit` + `vite build` verde.
+  4. Commit único con backend + frontend: `feat: duplicate management with .luma-trash soft-delete`.
+- **Después:** smoke test e2e recomendado → luego 4.2 OCR Enrichment.
 
 ## Core Architecture
 - **Desktop:** Electron + React + Vite + Tailwind (Abyss Pro UI — `App.tsx` ~486 líneas monolítico)

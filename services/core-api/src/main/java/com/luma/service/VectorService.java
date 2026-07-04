@@ -164,6 +164,26 @@ public class VectorService {
         }
     }
 
+    /**
+     * Remove a single point from the collection. Safe no-op if Qdrant is down:
+     * a soft failure is preferable to losing index consistency once the file
+     * has already been trashed and the metadata row deleted.
+     */
+    public void deletePoint(String pointId) {
+        try {
+            QdrantClient c = requireClient();
+            c.deleteAsync(COLLECTION_NAME,
+                    List.of(Points.PointId.newBuilder().setUuid(pointId).build())
+            ).get();
+            log.debug("Deleted point {} from Qdrant", pointId);
+        } catch (QdrantUnavailableException e) {
+            log.warn("Qdrant unavailable, leaving point in collection: {}", pointId);
+            throw e;
+        } catch (Exception e) {
+            log.error("Failed to delete point {} from Qdrant", pointId, e);
+        }
+    }
+
     @PreDestroy
     public void shutdown() {
         shutdownRequested.set(true);
